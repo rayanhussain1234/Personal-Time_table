@@ -1,0 +1,108 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Timetable</title><link rel="manifest" href="manifest.json"><meta name="theme-color" content="#14233b">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Condensed:wght@600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef1f4;--row:#fff;--ink:#14233b;--mute:#5b6678;--line:#c9d0da;--ok:#17744a;--late:#946200;--miss:#b32f26;--sig:#f2b705;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#101a2c;--row:#18243a;--ink:#e8edf5;--mute:#9fabc0;--line:#2e3d58;--ok:#5fcf98;--late:#f2b705;--miss:#ff8278;color-scheme:dark}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 Barlow,system-ui,sans-serif}
+header{background:#14233b;color:#fff;padding:calc(16px + env(safe-area-inset-top)) 16px 12px;border-bottom:5px solid var(--sig)}
+h1,h2,time{font-family:'Barlow Condensed',sans-serif;margin:0}h1{font-size:2.2rem}
+main{max-width:560px;margin:auto;padding:12px 12px calc(90px + env(safe-area-inset-bottom))}
+#days{display:flex;gap:4px;overflow-x:auto;padding-bottom:8px}
+button,input,select{font:inherit;color:inherit;background:var(--row);border:1px solid var(--line);border-radius:4px;padding:8px 10px;min-height:40px}
+#days button{flex:none;min-width:58px}#days .on{background:var(--ink);color:var(--bg)}
+.task{display:grid;grid-template-columns:62px 1fr;gap:10px;background:var(--row);border-bottom:1px solid var(--line);padding:12px 10px}
+.task time{font-size:1.5rem}.task small{color:var(--mute);display:block}
+.p3 time{box-shadow:inset 0 -6px var(--sig)}
+.acts{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:6px}
+.acts input{width:22px;height:22px;min-height:0;accent-color:#17744a;vertical-align:-5px;margin-right:5px}
+.acts button{min-height:32px;padding:3px 9px}
+.ok{color:var(--ok)}.late{color:var(--late)}.miss{color:var(--miss)}
+#add,#report{position:fixed;bottom:calc(14px + env(safe-area-inset-bottom));left:12px;min-height:50px;font-weight:600}
+#add{right:12px;left:auto;background:var(--sig);color:#14233b;border:0;padding:0 24px}
+dialog{background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;width:min(94vw,440px)}
+label.f{display:block;margin-bottom:10px}label.f>input,label.f>select{display:block;width:100%}
+.tools{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+</style></head><body>
+<header><h1 id="head"></h1><div id="sub"></div></header>
+<main><div id="days"></div><div id="list"></div>
+<div class="tools"><button id="bell">Turn on reminders</button><button id="ics">Add to phone calendar</button></div></main>
+<button id="report">10-day report</button><button id="add">Add task</button>
+<dialog id="dlg"><form method="dialog" id="form">
+<h2 id="ftitle"></h2>
+<label class="f">Task<input name="title" required maxlength="60"></label>
+<label class="f">Date<input name="date" type="date" required></label>
+<label class="f">Start time<input name="time" type="time" required></label>
+<label class="f">Minutes needed<input name="dur" type="number" min="5" max="720" value="30" required></label>
+<label class="f">Priority<select name="pri"><option value="1">Low</option><option value="2" selected>Normal</option><option value="3">Important</option></select></label>
+<label class="f" id="rep">Repeat<select name="rep"><option value="1">This day only</option><option value="10">Daily for 10 days</option></select></label>
+<p id="warn" class="late"></p>
+<button id="save" value="ok">Save task</button> <button type="button" onclick="dlg.close()">Cancel</button>
+</form></dialog>
+<dialog id="rdlg"><div id="rbody"></div><div class="tools"><button onclick="rdlg.close()">Close</button><button id="reset">Start new 10 days</button></div></dialog>
+<script>
+const $=id=>document.getElementById(id),G=10,KEY='tt1';
+const ds=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const today=()=>ds(new Date());
+const plus=(s,n)=>{const d=new Date(s+'T12:00');d.setDate(d.getDate()+n);return ds(d)};
+const start=t=>new Date(t.date+'T'+t.time).getTime(), end=t=>start(t)+t.dur*6e4, W=10*6e4;
+const esc=s=>s.replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+let S={from:today(),tasks:[],sent:{}};
+try{S=JSON.parse(localStorage[KEY])||S}catch(e){}
+let day=today(),editing=null;
+const save=()=>{try{localStorage[KEY]=JSON.stringify(S)}catch(e){alert('Could not save on this phone.')}};
+function status(t){const n=Date.now();
+ if(t.done)return t.done<=end(t)+W&&t.began<=start(t)+W?['Done on time','ok']:['Done late','late'];
+ if(n>end(t)+W)return['Not completed','miss'];
+ if(t.began)return t.began<=start(t)+W?['Started on time','ok']:['Started late','late'];
+ return n>start(t)+W?['Start overdue','miss']:['Upcoming','']}
+function render(){
+ $('head').textContent=new Date(day+'T12:00').toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'short'});
+ const n=Math.round((new Date(today()+'T12:00')-new Date(S.from+'T12:00'))/864e5)+1;
+ $('sub').textContent=n>G?'Your 10 days are over. Open the report.':'Day '+n+' of '+G;
+ $('days').innerHTML=[...Array(G)].map((_,i)=>{const d=plus(S.from,i);return`<button data-d="${d}" class="${d==day?'on':''}">${new Date(d+'T12:00').toLocaleDateString('en-IN',{weekday:'short'})}<br>${+d.slice(8)}</button>`}).join('');
+ const l=S.tasks.filter(t=>t.date==day).sort((a,b)=>start(a)-start(b));
+ $('list').innerHTML=l.map(t=>{const[s,c]=status(t);return`<div class="task p${t.pri}" data-id="${t.id}"><time>${t.time}</time><div><b>${esc(t.title)}</b><small>${t.dur} min${t.pri==3?', important':''}${t.moved?', moved':''}</small><span class="${c}">${s}</span>
+ <div class="acts"><label><input type="checkbox" data-k="began" ${t.began?'checked':''}>Started</label><label><input type="checkbox" data-k="done" ${t.done?'checked':''}>Done</label><button data-a="move">Move</button><button data-a="del">Delete</button></div></div></div>`}).join('')||'<p>Nothing planned for this day. Tap “Add task” to set one.</p>'}
+function open_(t){editing=t;const f=form.elements;form.reset();
+ $('ftitle').textContent=t?'Move task':'Add task';$('rep').hidden=!!t;
+ f.date.value=t?t.date:day;if(t){f.title.value=t.title;f.time.value=t.time;f.dur.value=t.dur;f.pri.value=t.pri}
+ $('warn').textContent='';warned='';dlg.showModal()}
+let warned='';
+form.onsubmit=e=>{const f=form.elements,v={title:f.title.value.trim(),date:f.date.value,time:f.time.value,dur:+f.dur.value,pri:+f.pri.value};
+ const dates=[...Array(editing?1:+f.rep.value)].map((_,i)=>plus(v.date,i));
+ const hit=S.tasks.find(t=>t!==editing&&!t.done&&dates.includes(t.date)&&start({...v,date:t.date})<end(t)&&end({...v,date:t.date})>start(t));
+ const sig=JSON.stringify(v)+f.rep.value;
+ if(hit&&warned!=sig){e.preventDefault();warned=sig;
+  $('warn').textContent=`Overlaps “${hit.title}” (${hit.date}, ${hit.time}). ${v.pri>hit.pri?'Yours has higher priority, so you can save this and then move the other one.':'Consider another time.'} Nothing moves by itself. Tap Save again to keep this time.`;return}
+ if(editing)Object.assign(editing,v,{moved:editing.moved||editing.date!=v.date||editing.time!=v.time,began:editing.began,done:editing.done});
+ else dates.forEach((date,i)=>S.tasks.push({...v,date,id:Date.now()+'-'+i}));
+ day=v.date;save();render()};
+$('days').onclick=e=>{const b=e.target.closest('button');if(b){day=b.dataset.d;render()}};
+$('list').onclick=e=>{const el=e.target.closest('.task');if(!el)return;const t=S.tasks.find(x=>x.id==el.dataset.id),k=e.target.dataset.k,a=e.target.dataset.a;
+ if(k){if(e.target.checked){t[k]=Date.now();if(k=='done'&&!t.began)t.began=t.done}else{delete t[k];if(k=='began')delete t.done}save();render()}
+ if(a=='move')open_(t);
+ if(a=='del'&&confirm('Delete “'+t.title+'”?')){S.tasks=S.tasks.filter(x=>x!=t);save();render()}};
+$('add').onclick=()=>open_(null);
+$('report').onclick=()=>{const last=plus(S.from,G-1),m={};
+ S.tasks.filter(t=>t.date>=S.from&&t.date<=last&&(t.done||Date.now()>end(t)+W)).forEach(t=>{const r=m[t.title.toLowerCase()]??={n:t.title,all:0,miss:0,late:0};r.all++;if(!t.done)r.miss++;else if(status(t)[1]=='late')r.late++});
+ const r=Object.values(m),top=(k)=>{const x=Math.max(0,...r.map(a=>a[k]));return x?r.filter(a=>a[k]==x).map(a=>esc(a.n)).join(', ')+' ('+x+')':'None'};
+ $('rbody').innerHTML=`<h2>${today()>last?'Your 10-day report':'Report so far'}</h2>`+(r.length?`<p>Lacking most (not completed): <b class="miss">${top('miss')}</b></p><p>Most often late: <b class="late">${top('late')}</b></p>`+r.map(a=>`<p><b>${esc(a.n)}</b><br>${a.all-a.miss-a.late} on time, ${a.late} late, ${a.miss} not completed, out of ${a.all}</p>`).join(''):'<p>No finished or overdue tasks yet.</p>');rdlg.showModal()};
+$('reset').onclick=()=>{if(confirm('Start a new cycle today? Earlier days will leave the report.')){S.from=day=today();save();rdlg.close();render()}};
+$('bell').onclick=async()=>{if(!('Notification'in window))return alert('This browser has no notifications. Use “Add to phone calendar”.');
+ const p=await Notification.requestPermission();$('bell').textContent=p=='granted'?'Reminders on':'Reminders blocked in settings'};
+async function tick(){const n=Date.now();
+ if(window.Notification&&Notification.permission=='granted'){const reg=await navigator.serviceWorker?.ready;
+  for(const t of S.tasks)for(const[at,msg,skip]of[[start(t),'Time to start',t.began],[start(t)+8*6e4,'2 minutes left to start on time',t.began],[end(t),'Time to finish',t.done],[end(t)+8*6e4,'2 minutes left to finish on time',t.done]]){
+   const k=t.id+at+msg;if(!skip&&!S.sent[k]&&n>=at&&n<at+2*6e4){S.sent[k]=1;save();reg?.showNotification(t.title,{body:msg,icon:'icon-192.png',tag:k,vibrate:[200,100,200]})}}}
+ render()}
+$('ics').onclick=()=>{const z=ms=>new Date(ms).toISOString().replace(/[-:]|\.\d{3}/g,'');
+ const l=S.tasks.filter(t=>!t.done&&start(t)>Date.now());if(!l.length)return alert('No upcoming tasks to add.');
+ const c=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Timetable//EN',...l.flatMap(t=>['BEGIN:VEVENT','UID:'+t.id+'@tt','DTSTAMP:'+z(Date.now()),'DTSTART:'+z(start(t)),'DTEND:'+z(end(t)),'SUMMARY:'+t.title.replace(/([\\;,])/g,'\\$1'),'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:Start now','TRIGGER:PT0M','END:VALARM','END:VEVENT']),'END:VCALENDAR'].join('\r\n');
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([c],{type:'text/calendar'}));a.download='timetable.ics';a.click()};
+navigator.serviceWorker?.register('sw.js');
+if(window.Notification?.permission=='granted')$('bell').textContent='Reminders on';
+tick();setInterval(tick,20000);
+</script></body></html>
